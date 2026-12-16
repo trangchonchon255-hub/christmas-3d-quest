@@ -13,10 +13,21 @@ export interface GiftPayload {
   ph?: string[]; // 3-5 photo URLs for tree Polaroid ornaments
 }
 
+export function isValidTreePhotoSource(url: string): boolean {
+  const trimmed = url.trim();
+  return (
+    /^https?:\/\//i.test(trimmed) ||
+    trimmed.startsWith('/') ||
+    /^data:image\/(webp|jpeg|jpg|png|gif|avif);base64,[a-z0-9+/=\s]+$/i.test(
+      trimmed
+    )
+  );
+}
+
 export function encodeGiftLink(payload: GiftPayload): string {
   const cleanPhotos = payload.ph
     ?.map((u) => u.trim())
-    .filter((u) => /^https?:\/\//i.test(u) || u.startsWith('/'))
+    .filter(isValidTreePhotoSource)
     .slice(0, 5);
 
   const cleanCoupons = payload.cp
@@ -73,7 +84,12 @@ export function decodeGiftFromHash(hash?: string): GiftPayload | null {
         ? parsed.cp.filter((item): item is string => typeof item === 'string')
         : undefined,
       ph: Array.isArray(parsed.ph)
-        ? parsed.ph.filter((item): item is string => typeof item === 'string')
+        ? parsed.ph
+            .filter(
+              (item): item is string =>
+                typeof item === 'string' && isValidTreePhotoSource(item)
+            )
+            .slice(0, 5)
         : undefined,
     };
   } catch {

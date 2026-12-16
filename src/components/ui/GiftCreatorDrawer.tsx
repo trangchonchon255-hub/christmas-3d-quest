@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   CalendarHeart,
   Camera,
@@ -6,11 +6,13 @@ import {
   Copy,
   Gift,
   ImagePlus,
+  ImageUp,
   Sparkles,
   Ticket,
   X,
 } from 'lucide-react';
 import { useGameStore } from '../../store/useGameStore';
+import { compressTreePhoto } from '../../utils/imageCompress';
 import { encodeGiftLink } from '../../utils/shareLink';
 import { PhotoToChibiStudio } from './PhotoToChibiStudio';
 
@@ -38,6 +40,10 @@ export function GiftCreatorDrawer() {
   const [generatedUrl, setGeneratedUrl] = useState('');
   const [copied, setCopied] = useState(false);
   const [showChibiStudio, setShowChibiStudio] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [isCompressingPhotos, setIsCompressingPhotos] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [photoSizesKB, setPhotoSizesKB] = useState<Record<string, number>>({});
 
   if (!showGiftDrawer || isGiftMode) return null;
 
@@ -58,6 +64,64 @@ export function GiftCreatorDrawer() {
     while (next.length < 5) next.push('');
     next[idx] = val;
     setTreePhotos(next.filter((u) => u.trim().length > 0));
+  };
+
+  const handleRemovePhoto = (index: number) => {
+    setPhotoError(null);
+    setTreePhotos(treePhotos.filter((_, i) => i !== index));
+  };
+
+  const handlePhotoFilesSelected = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (files.length === 0) return;
+
+    const remaining = Math.max(0, 5 - treePhotos.length);
+    if (remaining === 0) {
+      setPhotoError('Đã đủ tối đa 5 ảnh kỷ niệm. Hãy xóa bớt ảnh để thêm mới.');
+      return;
+    }
+
+    const picked = files.slice(0, remaining);
+    setIsCompressingPhotos(true);
+    setPhotoError(
+      files.length > remaining
+        ? `Chỉ lấy ${remaining} ảnh đầu để vừa tối đa 5 ảnh trên cây thông.`
+        : null
+    );
+
+    const addedUrls: string[] = [];
+    const addedSizes: Record<string, number> = {};
+    const failedFiles: string[] = [];
+
+    for (const file of picked) {
+      try {
+        const res = await compressTreePhoto(file, {
+          maxSide: 512,
+          quality: 0.72,
+          maxKB: 36,
+        });
+        addedUrls.push(res.dataUrl);
+        addedSizes[res.dataUrl] = res.approxKB;
+      } catch {
+        failedFiles.push(file.name);
+      }
+    }
+
+    if (addedUrls.length > 0) {
+      setPhotoSizesKB((prev) => ({ ...prev, ...addedSizes }));
+      setTreePhotos([...treePhotos, ...addedUrls].slice(0, 5));
+    }
+
+    if (failedFiles.length > 0) {
+      setPhotoError(
+        `Không thể xử lý ảnh: ${failedFiles.join(', ')}. Vui lòng chọn ảnh JPG/PNG/WebP hợp lệ.`
+      );
+    }
+
+    setIsCompressingPhotos(false);
   };
 
   const handleGenerate = async () => {
@@ -239,23 +303,118 @@ export function GiftCreatorDrawer() {
             </div>
           </div>
 
-          {/* 3-5 Tree Photo URLs */}
+          {/* 3-5 Tree Photos (Direct Upload + URL) */}
           <div>
             <label className="flex items-center gap-1.5 text-xs font-medium text-slate-300 mb-1.5">
               <ImagePlus className="w-3.5 h-3.5 text-sky-300" />
-              Link ảnh kỷ niệm treo lên cây thông 3D (tối đa 5 ảnh URL)
+              Ảnh kỷ niệm treo lên cây thông 3D (tối đa 5 ảnh)
             </label>
-            <div className="space-y-2">
-              {photoSlots.map((url, idx) => (
-                <input
-                  key={idx}
-                  type="url"
-                  value={url}
-                  onChange={(e) => handlePhotoUrlChange(idx, e.target.value)}
-                  placeholder={`https://... (Ảnh treo cây thông #${idx + 1})`}
-                  className="w-full rounded-xl bg-slate-800/80 border border-slate-700 px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-sky-400"
-                />
-              ))}
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              multiple
+              onChange={handlePhotoFilesSelected}
+              className="hidden"
+            />
+
+            <button
+              type="button"
+              disabled={isCompressingPhotos || treePhotos.length >= 5}
+              onClick={() => fileInputRef.current?.click()}
+              className="w-full py-2.5 px-3 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 disabled:opacity-50 disabled:cursor-not-allowed border border-sky-400/40 text-sky-100 text-xs font-semibold transition flex items-center justify-center gap-2"
+            >
+              <ImageUp className="w-4 h-4 text-sky-300 shrink-0" />
+              {isCompressingPhotos
+                ? 'Đang nén ảnh (512px)...'
+                : `📸 Chọn ảnh từ máy / điện thoại (tối đa 5 ảnh) (${treePhotos.length}/5)`}
+            </button>
+
+            <p className="mt-1.5 text-[11px] text-slate-400">
+              Ảnh tải từ máy tự động nén nhẹ (~20–35 KB/ảnh) để nhúng mượt vào link{' '}
+              <code className="text-sky-300">#gift=...</code> hoặc dán link URL bên dưới.
+            </p>
+
+            {photoError && (
+              <p className="mt-1.5 text-[11px] text-rose-300 bg-rose-500/10 border border-rose-400/30 rounded-lg px-2.5 py-1.5">
+                {photoError}
+              </p>
+            )}
+
+            {treePhotos.length > 0 && (
+              <div className="mt-2.5 grid grid-cols-5 gap-2">
+                {treePhotos.slice(0, 5).map((photo, idx) => {
+                  const isDataUri = photo.startsWith('data:image/');
+                  const sizeKB =
+                    photoSizesKB[photo] ??
+                    (isDataUri
+                      ? Math.max(
+                          1,
+                          Math.round(
+                            ((photo.length - photo.indexOf(',') - 1) * 3) /
+                              4 /
+                              1024
+                          )
+                        )
+                      : null);
+                  return (
+                    <div
+                      key={`preview-${idx}-${photo.slice(0, 24)}`}
+                      className="relative aspect-square rounded-xl overflow-hidden border border-sky-400/45 bg-slate-800 group"
+                    >
+                      <img
+                        src={photo}
+                        alt={`Ảnh kỷ niệm #${idx + 1}`}
+                        className="w-full h-full object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleRemovePhoto(idx)}
+                        aria-label={`Xóa ảnh #${idx + 1}`}
+                        className="absolute top-1 right-1 w-5 h-5 rounded-full bg-slate-950/85 text-white border border-white/30 flex items-center justify-center hover:bg-rose-500 transition text-xs leading-none"
+                      >
+                        ×
+                      </button>
+                      <span className="absolute bottom-1 left-1 px-1 py-0.5 rounded bg-slate-950/80 text-[9px] font-medium text-sky-200 leading-none">
+                        {sizeKB ? `${sizeKB}KB` : 'URL'}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="mt-2.5 space-y-2">
+              {photoSlots.map((url, idx) =>
+                url.startsWith('data:image/') ? (
+                  <div
+                    key={idx}
+                    className="flex items-center justify-between rounded-xl bg-slate-800/80 border border-sky-400/30 px-3 py-1.5 text-xs text-sky-200"
+                  >
+                    <span className="truncate">
+                      📷 Ảnh đã tải từ thiết bị (#{idx + 1})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleRemovePhoto(idx)}
+                      aria-label={`Xóa ảnh đã tải #${idx + 1}`}
+                      className="ml-2 px-1.5 py-0.5 rounded-md text-slate-300 hover:text-white hover:bg-rose-500/80 transition text-xs font-bold"
+                    >
+                      ×
+                    </button>
+                  </div>
+                ) : (
+                  <input
+                    key={idx}
+                    type="url"
+                    value={url}
+                    onChange={(e) => handlePhotoUrlChange(idx, e.target.value)}
+                    placeholder={`https://... (Hoặc dán link ảnh #${idx + 1})`}
+                    className="w-full rounded-xl bg-slate-800/80 border border-slate-700 px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-sky-400"
+                  />
+                )
+              )}
             </div>
           </div>
 

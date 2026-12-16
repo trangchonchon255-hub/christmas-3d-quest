@@ -349,25 +349,46 @@ function TreePolaroidOrnament({
 
   useEffect(() => {
     let active = true;
-    const loader = new THREE.TextureLoader();
-    loader.setCrossOrigin('anonymous');
-    loader.load(
-      url,
-      (loaded) => {
-        if (!active) {
-          loaded.dispose();
-          return;
-        }
-        loaded.colorSpace = THREE.SRGBColorSpace;
-        setTex(loaded);
-      },
-      undefined,
-      () => {
-        // Fallback silently if CORS blocks external image texture
+    let createdTex: THREE.Texture | null = null;
+    const trimmed = url.trim();
+    if (!trimmed) {
+      setTex(null);
+      return;
+    }
+
+    const img = new Image();
+    if (!trimmed.startsWith('data:')) {
+      img.crossOrigin = 'anonymous';
+    }
+    img.onload = () => {
+      if (!active) return;
+      const loaded = new THREE.Texture(img);
+      loaded.colorSpace = THREE.SRGBColorSpace;
+      const w = img.naturalWidth || img.width || 1;
+      const h = img.naturalHeight || img.height || 1;
+      const aspect = w / h;
+      if (aspect > 1) {
+        loaded.repeat.set(1 / aspect, 1);
+        loaded.offset.set((1 - 1 / aspect) / 2, 0);
+      } else if (aspect < 1) {
+        loaded.repeat.set(1, aspect);
+        loaded.offset.set(0, (1 - aspect) / 2);
       }
-    );
+      loaded.needsUpdate = true;
+      createdTex = loaded;
+      setTex(loaded);
+    };
+    img.onerror = () => {
+      if (active) setTex(null);
+    };
+    img.src = trimmed;
+
     return () => {
       active = false;
+      if (createdTex) {
+        createdTex.dispose();
+        createdTex = null;
+      }
     };
   }, [url]);
 
@@ -579,7 +600,7 @@ export function SummitTreeAndChest() {
           const slot = ornamentSlots[idx % ornamentSlots.length];
           return (
             <TreePolaroidOrnament
-              key={`${url}-${idx}`}
+              key={`photo-${idx}-${url.slice(0, 32)}-${url.length}`}
               url={url}
               position={slot.pos}
               rotationY={slot.rotY}
